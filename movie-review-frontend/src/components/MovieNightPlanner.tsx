@@ -215,7 +215,7 @@ const MovieNightPlanner: React.FC = () => {
               <div className="grid md:grid-cols-[2fr_1fr] gap-4">
                 {/* Movie Card */}
                 <Link
-                  to={`/movies/${plan.movie.movie_id}`}
+                  to={`/movie/${plan.movie.movie_id}`}
                   className="group relative overflow-hidden rounded-xl bg-slate-800 border-2 border-purple-500/40 hover:border-purple-400 transition-all hover:shadow-xl hover:shadow-purple-500/20"
                 >
                   <div className="flex gap-4 p-4">
@@ -291,7 +291,7 @@ const MovieNightPlanner: React.FC = () => {
                   🔄 Try Another
                 </button>
                 <Link
-                  to={`/movies/${plan.movie.movie_id}`}
+                  to={`/movie/${plan.movie.movie_id}`}
                   className="flex-1 py-3 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-semibold transition-colors text-center"
                 >
                   📖 View Details

@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
+import { FaBookmark, FaRegBookmark } from "react-icons/fa";
 import { getRecommendations } from "../api/api";
+import { getWatchlistIds, subscribeWatchlist, toggleWatchlistId } from "../utils/watchlist";
+
+const BookmarkIcon = FaBookmark as unknown as React.ComponentType<{ className?: string }>;
+const BookmarkOutlineIcon = FaRegBookmark as unknown as React.ComponentType<{ className?: string }>;
 
 interface Movie {
   movie_id: number;
@@ -26,6 +31,12 @@ const Recommendations: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [hoveredMovie, setHoveredMovie] = useState<number | null>(null);
+  const [watchlistIds, setWatchlistIds] = useState<number[]>([]);
+
+  useEffect(() => {
+    setWatchlistIds(getWatchlistIds());
+    return subscribeWatchlist(setWatchlistIds);
+  }, []);
 
   useEffect(() => {
     const token = localStorage.getItem("token");
@@ -140,9 +151,26 @@ const Recommendations: React.FC = () => {
             onMouseLeave={() => setHoveredMovie(null)}
           >
             <Link
-              to={`/movies/${movie.movie_id}`}
+              to={`/movie/${movie.movie_id}`}
               className="group relative overflow-hidden rounded-xl bg-slate-800 transition-all hover:scale-105 hover:shadow-2xl hover:shadow-purple-500/20 block"
             >
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const next = toggleWatchlistId(movie.movie_id);
+                  setWatchlistIds(next);
+                }}
+                className="absolute right-2 top-2 z-30 flex h-8 w-8 items-center justify-center rounded-full border border-slate-700/70 bg-slate-950/80 text-slate-200 transition hover:border-red-400/60 hover:text-white"
+                aria-label={watchlistIds.includes(movie.movie_id) ? "Remove from watchlist" : "Add to watchlist"}
+              >
+                {watchlistIds.includes(movie.movie_id) ? (
+                  <BookmarkIcon className="text-red-400" />
+                ) : (
+                  <BookmarkOutlineIcon />
+                )}
+              </button>
               {/* Poster */}
               <div className="aspect-[2/3] overflow-hidden">
                 <img

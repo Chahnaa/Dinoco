@@ -83,7 +83,7 @@ const MovieCard: React.FC<{ movie: Movie }> = ({ movie }) => {
             const next = toggleWatchlistId(movieId);
             setIsSaved(next.includes(movieId));
           }}
-          className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full border border-slate-700/70 bg-slate-950/80 text-slate-200 transition hover:border-red-400/60 hover:text-white"
+          className="absolute right-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-slate-700/70 bg-slate-950/80 text-slate-200 transition hover:border-red-400/60 hover:text-white"
           aria-label={isSaved ? "Remove from watchlist" : "Add to watchlist"}
         >
           {isSaved ? <BookmarkIcon className="text-red-400" /> : <BookmarkOutlineIcon />}
@@ -91,11 +91,11 @@ const MovieCard: React.FC<{ movie: Movie }> = ({ movie }) => {
         <div className="pointer-events-none absolute inset-0 opacity-0 transition duration-300 group-hover:opacity-100">
           <div className="absolute -inset-10 bg-gradient-to-tr from-red-500/15 via-transparent to-purple-500/10" />
         </div>
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent opacity-80" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-transparent opacity-80" />
         <div className="absolute left-4 top-4 rounded-full bg-white/10 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-white">
           {movie.genre || "Drama"}
         </div>
-        <div className="absolute right-4 top-4 rounded-full bg-red-500/20 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-red-200">
+        <div className="absolute right-4 top-14 rounded-full bg-red-500/20 px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-red-200">
           Spotlight
         </div>
         <div className="absolute bottom-4 left-4 right-4 flex flex-col gap-2 text-sm text-white">
