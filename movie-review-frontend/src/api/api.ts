@@ -39,6 +39,10 @@ export const registerUser = (user: any) => apiClient.post(`/register`, user);
 export const loginUser = (user: any) => apiClient.post(`/login`, user);
 export const verifyLoginOtp = (payload: { email: string; code: string }) =>
   apiClient.post(`/login/verify-otp`, payload);
+export const requestPasswordReset = (payload: { email: string }) =>
+  apiClient.post(`/password-reset/request`, payload);
+export const confirmPasswordReset = (payload: { email: string; code: string; new_password: string }) =>
+  apiClient.post(`/password-reset/confirm`, payload);
 
 export const getReviews = (movie_id: number) => apiClient.get(`/reviews/movie/${movie_id}`);
 export const getMovieReviewStats = (movie_id: number) => apiClient.get(`/reviews/movie/${movie_id}/stats`);
@@ -49,5 +53,12 @@ export const addReview = (review: any) => apiClient.post(`/reviews`, review);
 export const getStats = () => apiClient.get(`/stats`);
 export const getAdminAnalytics = () => apiClient.get(`/admin/analytics`);
 export const getRecommendations = () => apiClient.get(`/recommendations`);
+export const getOnboardingPreferences = () => apiClient.get(`/onboarding/preferences`);
+export const saveOnboardingPreferences = (payload: {
+  favorite_genres: string[];
+  favorite_languages: string[];
+  favorite_moods: string[];
+}) => apiClient.post(`/onboarding/preferences`, payload);
+export const getTasteProfile = () => apiClient.get(`/user/taste-profile`);
 
 export default axios;

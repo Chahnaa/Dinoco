@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { FaBookmark, FaRegBookmark } from "react-icons/fa";
-import { getRecommendations } from "../api/api";
+import { getMovies, getRecommendations } from "../api/api";
 import { getWatchlistIds, subscribeWatchlist, toggleWatchlistId } from "../utils/watchlist";
 
 const BookmarkIcon = FaBookmark as unknown as React.ComponentType<{ className?: string }>;
@@ -24,9 +24,36 @@ interface RecommendationData {
   preferred_genres: string[];
   algorithm: string;
   user_watch_count: number;
+  taste_summary?: string;
+  onboarding_completed?: boolean;
 }
 
-const Recommendations: React.FC = () => {
+const buildGuestRecommendations = (movies: Movie[]): RecommendationData => {
+  const recommendations = [...movies]
+    .sort((left, right) => {
+      const leftScore = Number(left.avg_rating || 0) * 10 + Number(left.review_count || 0);
+      const rightScore = Number(right.avg_rating || 0) * 10 + Number(right.review_count || 0);
+      return rightScore - leftScore;
+    })
+    .slice(0, 10)
+    .map((movie) => ({
+      ...movie,
+      recommendation_reason:
+        Number(movie.review_count || 0) > 0
+          ? `Popular pick with ${Number(movie.review_count)} review${Number(movie.review_count) === 1 ? "" : "s"}`
+          : "Popular pick from the current catalog",
+      explanation_type: Number(movie.avg_rating || 0) >= 4 ? "high_rated" : "trending",
+    }));
+
+  return {
+    recommendations,
+    preferred_genres: [],
+    algorithm: "guest-fallback",
+    user_watch_count: 0,
+  };
+};
+
+const Recommendations: React.FC<{ refreshKey?: number }> = ({ refreshKey = 0 }) => {
   const [data, setData] = useState<RecommendationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -40,22 +67,35 @@ const Recommendations: React.FC = () => {
 
   useEffect(() => {
     const token = localStorage.getItem("token");
+    const loadGuestRecommendations = () => {
+      getMovies()
+        .then((res) => {
+          setData(buildGuestRecommendations(res.data));
+          setError("");
+        })
+        .catch((err) => {
+          console.error("Failed to load fallback recommendations:", err);
+          setError("Failed to load recommendations");
+        })
+        .finally(() => setLoading(false));
+    };
+
     if (!token) {
-      setLoading(false);
+      loadGuestRecommendations();
       return;
     }
 
     getRecommendations()
       .then((res) => {
         setData(res.data);
+        setError("");
         setLoading(false);
       })
       .catch((err) => {
         console.error("Failed to fetch recommendations:", err);
-        setError("Failed to load recommendations");
-        setLoading(false);
+        loadGuestRecommendations();
       });
-  }, []);
+  }, [refreshKey]);
 
   if (loading) {
     return (
@@ -91,6 +131,10 @@ const Recommendations: React.FC = () => {
     switch (type) {
       case "genre_preference":
         return "from-purple-600 to-purple-700";
+      case "language_preference":
+        return "from-cyan-600 to-cyan-700";
+      case "mood_match":
+        return "from-fuchsia-600 to-violet-700";
       case "similar_to_liked":
         return "from-blue-600 to-blue-700";
       case "trending":
@@ -106,6 +150,10 @@ const Recommendations: React.FC = () => {
     switch (type) {
       case "genre_preference":
         return "🎭";
+      case "language_preference":
+        return "🗣️";
+      case "mood_match":
+        return "🧠";
       case "similar_to_liked":
         return "💡";
       case "trending":
@@ -124,6 +172,11 @@ const Recommendations: React.FC = () => {
         <div className="flex items-center gap-3">
           <h2 className="text-2xl font-bold text-white">Recommended For You</h2>
         </div>
+        {data.algorithm === "guest-fallback" && (
+          <p className="text-sm text-slate-400">
+            Popular picks from the catalog. Log in and review movies for personalized recommendations.
+          </p>
+        )}
         {data.preferred_genres.length > 0 && (
           <p className="text-sm text-slate-400">
             Based on your interest in:{" "}
@@ -131,6 +184,9 @@ const Recommendations: React.FC = () => {
               {data.preferred_genres.slice(0, 3).join(", ")}
             </span>
           </p>
+        )}
+        {data.taste_summary && (
+          <p className="text-sm text-slate-400">{data.taste_summary}</p>
         )}
         {data.user_watch_count > 0 && (
           <p className="text-xs text-slate-500">
@@ -292,6 +348,14 @@ const Recommendations: React.FC = () => {
                 <p className="text-slate-400">Popular among the community</p>
               </div>
               
+              <div className="bg-slate-800/50 rounded-lg p-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <span>🧭</span>
+                  <span className="font-semibold text-cyan-300">Taste Fingerprint</span>
+                </div>
+                <p className="text-slate-400">Uses your selected moods, languages, and genre profile</p>
+              </div>
+
               <div className="bg-slate-800/50 rounded-lg p-3">
                 <div className="flex items-center gap-2 mb-2">
                   <span>⭐</span>

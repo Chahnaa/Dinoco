@@ -7,9 +7,25 @@ const ShieldIcon = FaUserShield as unknown as React.ComponentType<{ className?: 
 
 const Header: React.FC = () => {
   const [menuOpen, setMenuOpen] = React.useState(false);
-  const user = React.useMemo(() => {
+  const [user, setUser] = React.useState(() => {
     const raw = localStorage.getItem("user");
     return raw ? JSON.parse(raw) : null;
+  });
+
+  React.useEffect(() => {
+    const syncUser = () => {
+      const raw = localStorage.getItem("user");
+      setUser(raw ? JSON.parse(raw) : null);
+    };
+
+    syncUser();
+    window.addEventListener("storage", syncUser);
+    window.addEventListener("focus", syncUser);
+
+    return () => {
+      window.removeEventListener("storage", syncUser);
+      window.removeEventListener("focus", syncUser);
+    };
   }, []);
 
   React.useEffect(() => {
@@ -62,12 +78,16 @@ const Header: React.FC = () => {
         <nav className="flex items-center gap-5 text-[10px] uppercase tracking-[0.25em] text-slate-300">
           <Link className="transition hover:text-white" to="/">Home</Link>
           <Link className="transition hover:text-white" to="/browse">Browse Movies</Link>
-          <Link className="flex items-center gap-2 transition hover:text-white" to="/login">
-            <LockIcon /> Sign In
-          </Link>
-          <Link className="flex items-center gap-2 transition hover:text-white" to="/admin">
-            <ShieldIcon /> Admin
-          </Link>
+          {!user && (
+            <Link className="flex items-center gap-2 transition hover:text-white" to="/login">
+              <LockIcon /> Sign In
+            </Link>
+          )}
+          {user?.role === "admin" && (
+            <Link className="flex items-center gap-2 transition hover:text-white" to="/admin">
+              <ShieldIcon /> Admin
+            </Link>
+          )}
         </nav>
       </div>
       {menuOpen && (

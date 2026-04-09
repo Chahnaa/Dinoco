@@ -2,6 +2,7 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 import mysql.connector
 import os
+import json
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
 import logging
@@ -33,6 +34,15 @@ DB_CONFIG = {
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'your-secret-key-change-in-production')
 CORS(app)
+
+MOOD_GENRE_MAP = {
+    "adventurous": {"Adventure", "Action", "Sci-Fi", "Fantasy"},
+    "thought-provoking": {"Sci-Fi", "Mystery", "Biography"},
+    "emotional": {"Drama", "Romance", "Family"},
+    "feel-good": {"Comedy", "Animation", "Musical", "Family"},
+    "intense": {"Thriller", "Crime", "Horror", "Action"},
+    "inspiring": {"Biography", "Sport", "Documentary", "Drama"},
+}
 
 
 def create_jwt_token(user_id, email, role):
@@ -96,14 +106,30 @@ def ensure_movie_schema():
     try:
         conn = get_db()
         cursor = conn.cursor()
-        cursor.execute(
-            """
-            ALTER TABLE movies
-            ADD COLUMN IF NOT EXISTS duration_minutes INT,
-            ADD COLUMN IF NOT EXISTS poster_url VARCHAR(255),
-            ADD COLUMN IF NOT EXISTS description TEXT
-            """
-        )
+
+        required_columns = {
+            "duration_minutes": "INT",
+            "poster_url": "VARCHAR(255)",
+            "description": "TEXT",
+        }
+
+        for column_name, column_definition in required_columns.items():
+            cursor.execute(
+                """
+                SELECT COUNT(*)
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = %s
+                  AND TABLE_NAME = 'movies'
+                  AND COLUMN_NAME = %s
+                """,
+                (DB_CONFIG["database"], column_name),
+            )
+            column_exists = cursor.fetchone()[0] > 0
+            if not column_exists:
+                cursor.execute(
+                    f"ALTER TABLE movies ADD COLUMN {column_name} {column_definition}"
+                )
+
         conn.commit()
     except mysql.connector.Error:
         logger.exception("Failed to migrate movies schema")
@@ -128,6 +154,21 @@ def ensure_auth_schema():
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 INDEX (user_id),
                 INDEX (expires_at)
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS password_reset_otps (
+                reset_id INT AUTO_INCREMENT PRIMARY KEY,
+                user_id INT NOT NULL,
+                code_hash VARCHAR(255) NOT NULL,
+                expires_at DATETIME NOT NULL,
+                consumed TINYINT(1) DEFAULT 0,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                INDEX (user_id),
+                INDEX (expires_at),
+                FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
             )
             """
         )
@@ -171,6 +212,139 @@ def ensure_decision_trace_schema():
         if conn:
             conn.close()
 
+def ensure_user_preferences_schema():
+    conn = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_preferences (
+                user_id INT PRIMARY KEY,
+                favorite_genres JSON,
+                favorite_languages JSON,
+                favorite_moods JSON,
+                onboarding_completed TINYINT(1) DEFAULT 0,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.commit()
+    except mysql.connector.Error:
+        logger.exception("Failed to migrate user_preferences schema")
+    finally:
+        if conn:
+            conn.close()
+
+def parse_json_array(value):
+    if not value:
+        return []
+    if isinstance(value, list):
+        return value
+    try:
+        parsed = json.loads(value)
+        return parsed if isinstance(parsed, list) else []
+    except (TypeError, json.JSONDecodeError):
+        return []
+
+def load_user_preferences(cursor, user_id):
+    cursor.execute(
+        """
+        SELECT favorite_genres, favorite_languages, favorite_moods, onboarding_completed, updated_at
+        FROM user_preferences
+        WHERE user_id = %s
+        """,
+        (user_id,),
+    )
+    row = cursor.fetchone()
+    if not row:
+        return {
+            "favorite_genres": [],
+            "favorite_languages": [],
+            "favorite_moods": [],
+            "onboarding_completed": False,
+            "updated_at": None,
+        }
+    return {
+        "favorite_genres": parse_json_array(row.get("favorite_genres")),
+        "favorite_languages": parse_json_array(row.get("favorite_languages")),
+        "favorite_moods": parse_json_array(row.get("favorite_moods")),
+        "onboarding_completed": bool(row.get("onboarding_completed")),
+        "updated_at": row.get("updated_at"),
+    }
+
+def build_taste_summary(preferences, insights):
+    genres = preferences["favorite_genres"] or insights["top_genres"]
+    languages = preferences["favorite_languages"] or insights["top_languages"]
+    moods = preferences["favorite_moods"] or insights["dominant_moods"]
+
+    parts = []
+    if moods:
+        parts.append(", ".join(moods[:2]))
+    if genres:
+        parts.append("/".join(genres[:2]))
+    if languages:
+        parts.append(f"{languages[0]} cinema")
+
+    if not parts:
+        return "Build your taste profile to unlock smarter recommendations."
+
+    return "You lean toward " + " with ".join(parts) + "."
+
+def build_taste_profile(cursor, user_id):
+    preferences = load_user_preferences(cursor, user_id)
+
+    cursor.execute(
+        """
+        SELECT m.genre, AVG(r.rating) AS avg_rating, COUNT(*) AS review_count
+        FROM reviews r
+        JOIN movies m ON r.movie_id = m.movie_id
+        WHERE r.user_id = %s AND m.genre IS NOT NULL
+        GROUP BY m.genre
+        ORDER BY AVG(r.rating) DESC, COUNT(*) DESC
+        LIMIT 5
+        """,
+        (user_id,),
+    )
+    genre_rows = cursor.fetchall()
+
+    cursor.execute(
+        """
+        SELECT m.language, AVG(r.rating) AS avg_rating, COUNT(*) AS review_count
+        FROM reviews r
+        JOIN movies m ON r.movie_id = m.movie_id
+        WHERE r.user_id = %s AND m.language IS NOT NULL
+        GROUP BY m.language
+        ORDER BY AVG(r.rating) DESC, COUNT(*) DESC
+        LIMIT 5
+        """,
+        (user_id,),
+    )
+    language_rows = cursor.fetchall()
+
+    top_genres = [row["genre"] for row in genre_rows if row.get("genre")]
+    top_languages = [row["language"] for row in language_rows if row.get("language")]
+
+    dominant_moods = []
+    seed_genres = preferences["favorite_genres"] or top_genres
+    for mood, mapped_genres in MOOD_GENRE_MAP.items():
+        if any(genre in mapped_genres for genre in seed_genres):
+            dominant_moods.append(mood)
+
+    insights = {
+        "top_genres": top_genres[:3],
+        "top_languages": top_languages[:3],
+        "dominant_moods": (preferences["favorite_moods"] or dominant_moods)[:3],
+        "review_count": sum(int(row.get("review_count") or 0) for row in genre_rows),
+    }
+
+    return {
+        "preferences": preferences,
+        "insights": insights,
+        "summary": build_taste_summary(preferences, insights),
+    }
+
 def get_db():
     try:
         conn = mysql.connector.connect(**DB_CONFIG)
@@ -183,6 +357,7 @@ def get_db():
 ensure_movie_schema()
 ensure_auth_schema()
 ensure_decision_trace_schema()
+ensure_user_preferences_schema()
 
 
 def send_otp_email(to_email, code):
@@ -220,6 +395,39 @@ def send_otp_email(to_email, code):
         logger.error("Failed to send email to %s: %s", to_email, str(e))
         return False
 
+def send_password_reset_email(to_email, code):
+    smtp_host = os.getenv("SMTP_HOST")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER")
+    smtp_pass = os.getenv("SMTP_PASS")
+    smtp_from = os.getenv("SMTP_FROM", smtp_user or "no-reply@dinoco.local")
+    use_tls = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+
+    logger.warning("🔐 PASSWORD RESET CODE FOR %s: %s", to_email, code)
+
+    if not smtp_host or not smtp_user or not smtp_pass:
+        logger.warning("SMTP not configured. Password reset code for %s: %s", to_email, code)
+        return False
+
+    msg = EmailMessage()
+    msg["Subject"] = "Dinoco password reset code"
+    msg["From"] = smtp_from
+    msg["To"] = to_email
+    msg.set_content(
+        f"Your Dinoco password reset code is {code}. It expires in 10 minutes."
+    )
+
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port) as server:
+            if use_tls:
+                server.starttls()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        logger.info("Password reset email sent successfully to %s", to_email)
+        return True
+    except Exception as e:
+        logger.error("Failed to send password reset email to %s: %s", to_email, str(e))
+        return False
 
 def issue_login_otp(user_id, email):
     code = f"{secrets.randbelow(1000000):06d}"
@@ -243,6 +451,30 @@ def issue_login_otp(user_id, email):
             conn.close()
 
     smtp_sent = send_otp_email(email, code)
+    return code if not smtp_sent else None
+
+def issue_password_reset_otp(user_id, email):
+    code = f"{secrets.randbelow(1000000):06d}"
+    code_hash = generate_password_hash(code)
+    expires_at = datetime.utcnow() + timedelta(minutes=10)
+    conn = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE password_reset_otps SET consumed=1 WHERE user_id=%s",
+            (user_id,),
+        )
+        cursor.execute(
+            "INSERT INTO password_reset_otps (user_id, code_hash, expires_at) VALUES (%s,%s,%s)",
+            (user_id, code_hash, expires_at),
+        )
+        conn.commit()
+    finally:
+        if conn:
+            conn.close()
+
+    smtp_sent = send_password_reset_email(email, code)
     return code if not smtp_sent else None
 
 
@@ -354,6 +586,85 @@ def verify_login_otp():
         return jsonify({"message": "Login successful", "user": user, "token": token})
     except mysql.connector.Error:
         logger.exception("Database error during OTP verify for %s", email)
+        return jsonify({"message": "Internal server error"}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+@app.route("/api/password-reset/request", methods=["POST"])
+def request_password_reset():
+    data = request.json or {}
+    email = data.get("email")
+    if not email:
+        return jsonify({"message": "email required"}), 400
+
+    conn = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT user_id, email FROM users WHERE email=%s", (email,))
+        user = cursor.fetchone()
+
+        if user:
+            dev_code = issue_password_reset_otp(user["user_id"], user["email"])
+            payload = {"message": "If that email exists, a reset code has been sent."}
+            if os.getenv("FLASK_ENV") == "development" or dev_code:
+                payload["dev_reset_code"] = dev_code if dev_code else "Check console"
+            return jsonify(payload), 200
+
+        return jsonify({"message": "If that email exists, a reset code has been sent."}), 200
+    except mysql.connector.Error:
+        logger.exception("Database error during password reset request for %s", email)
+        return jsonify({"message": "Internal server error"}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+@app.route("/api/password-reset/confirm", methods=["POST"])
+def confirm_password_reset():
+    data = request.json or {}
+    email = data.get("email")
+    code = data.get("code")
+    new_password = data.get("new_password")
+
+    if not email or not code or not new_password:
+        return jsonify({"message": "email, code and new_password required"}), 400
+
+    if len(str(new_password)) < 6:
+        return jsonify({"message": "Password must be at least 6 characters"}), 400
+
+    conn = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT * FROM users WHERE email=%s", (email,))
+        user = cursor.fetchone()
+        if not user:
+            return jsonify({"message": "Invalid or expired reset code"}), 401
+
+        cursor.execute(
+            """
+            SELECT * FROM password_reset_otps
+            WHERE user_id=%s AND consumed=0 AND expires_at > %s
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (user["user_id"], datetime.utcnow()),
+        )
+        reset_otp = cursor.fetchone()
+        if not reset_otp or not check_password_hash(reset_otp["code_hash"], code):
+            return jsonify({"message": "Invalid or expired reset code"}), 401
+
+        hashed = generate_password_hash(new_password)
+        cursor.execute("UPDATE users SET password=%s WHERE user_id=%s", (hashed, user["user_id"]))
+        cursor.execute("UPDATE password_reset_otps SET consumed=1 WHERE reset_id=%s", (reset_otp["reset_id"],))
+        cursor.execute("UPDATE login_otps SET consumed=1 WHERE user_id=%s", (user["user_id"],))
+        conn.commit()
+
+        return jsonify({"message": "Password updated successfully. Please sign in."}), 200
+    except mysql.connector.Error:
+        logger.exception("Database error during password reset confirm for %s", email)
         return jsonify({"message": "Internal server error"}), 500
     finally:
         if conn:
@@ -811,170 +1122,235 @@ def get_user_reviews():
             conn.close()
 
 
-@app.route("/api/recommendations", methods=["GET"])
+@app.route("/api/onboarding/preferences", methods=["GET"])
 @require_auth
-def get_recommendations():
-    """
-    Rule-based recommendation engine.
-    
-    Algorithm:
-    1. Analyze user's review history (genres watched, ratings given)
-    2. Find preferred genres (genres with avg rating >= 4)
-    3. Recommend unwatched movies from preferred genres
-    4. Fallback to trending movies (most reviewed + high rated)
-    5. Return top 10 recommendations
-    """
+def get_onboarding_preferences():
     user_id = request.user.get("user_id")
     conn = None
     try:
         conn = get_db()
         cursor = conn.cursor(dictionary=True)
-        
-        # Step 1: Get user's review history with genre preferences
-        cursor.execute("""
-            SELECT m.genre, AVG(r.rating) as avg_rating, COUNT(*) as watch_count
-            FROM reviews r
-            JOIN movies m ON r.movie_id = m.movie_id
-            WHERE r.user_id = %s AND m.genre IS NOT NULL
-            GROUP BY m.genre
-            HAVING AVG(r.rating) >= 4.0
-            ORDER BY avg_rating DESC, watch_count DESC
-        """, (user_id,))
-        preferred_genres = cursor.fetchall()
-        
-        # Step 2: Get movies user has already reviewed (to exclude) + get user's top-rated movies
-        cursor.execute("""
-            SELECT r.movie_id, m.title, r.rating, m.genre
-            FROM reviews r
-            JOIN movies m ON r.movie_id = m.movie_id
-            WHERE r.user_id = %s
-            ORDER BY r.rating DESC, r.created_at DESC
-        """, (user_id,))
-        user_reviews = cursor.fetchall()
-        watched_movie_ids = [row['movie_id'] for row in user_reviews]
-        top_rated_movies = [r for r in user_reviews if r['rating'] >= 4.5][:3]  # Top 3 highly rated
-        
-        recommendations = []
-        
-        # Step 3: Recommend from preferred genres (genre-based filtering)
-        if preferred_genres:
-            genre_list = [g['genre'] for g in preferred_genres[:3]]  # Top 3 genres
-            placeholders = ','.join(['%s'] * len(genre_list))
-            exclude_placeholders = ','.join(['%s'] * len(watched_movie_ids)) if watched_movie_ids else '0'
-            
-            query = f"""
-                SELECT m.*, 
-                       COALESCE(AVG(r.rating), 0) as avg_rating,
-                       COUNT(r.review_id) as review_count
-                FROM movies m
-                LEFT JOIN reviews r ON m.movie_id = r.movie_id
-                WHERE m.genre IN ({placeholders})
-                  AND m.movie_id NOT IN ({exclude_placeholders})
-                GROUP BY m.movie_id
-                ORDER BY avg_rating DESC, review_count DESC
-                LIMIT 10
-            """
-            cursor.execute(query, genre_list + watched_movie_ids)
-            recommendations = cursor.fetchall()
-        
-        # Step 4: Fallback to trending movies if not enough genre recommendations
-        if len(recommendations) < 10:
-            exclude_placeholders = ','.join(['%s'] * len(watched_movie_ids)) if watched_movie_ids else '0'
-            
-            cursor.execute(f"""
-                SELECT m.*,
-                       AVG(r.rating) as avg_rating,
-                       COUNT(r.review_id) as review_count
-                FROM movies m
-                INNER JOIN reviews r ON m.movie_id = r.movie_id
-                WHERE m.movie_id NOT IN ({exclude_placeholders})
-                GROUP BY m.movie_id
-                HAVING COUNT(r.review_id) >= 3 AND AVG(r.rating) >= 4.0
-                ORDER BY review_count DESC, avg_rating DESC
-                LIMIT %s
-            """, watched_movie_ids + [10 - len(recommendations)])
-            
-            trending = cursor.fetchall()
-            recommendations.extend(trending)
-        
-        # Step 5: If still not enough, recommend highest-rated movies
-        if len(recommendations) < 10:
-            exclude_all = list(set([r['movie_id'] for r in recommendations] + watched_movie_ids))
-            exclude_placeholders = ','.join(['%s'] * len(exclude_all)) if exclude_all else '0'
-            
-            cursor.execute(f"""
-                SELECT m.*,
-                       COALESCE(AVG(r.rating), 0) as avg_rating,
-                       COUNT(r.review_id) as review_count
-                FROM movies m
-                LEFT JOIN reviews r ON m.movie_id = r.movie_id
-                WHERE m.movie_id NOT IN ({exclude_placeholders})
-                GROUP BY m.movie_id
-                ORDER BY avg_rating DESC, m.release_year DESC
-              EXPLAINABLE recommendation reason for each movie (XAI)
-        for movie in recommendations:
-            reason = ""
-            explanation_type = ""
-            
-            # Check if movie is from preferred genre
-            if preferred_genres and movie.get('genre') in [g['genre'] for g in preferred_genres]:
-                genre_info = next((g for g in preferred_genres if g['genre'] == movie['genre']), None)
-                if genre_info:
-                    reason = f"You rated {int(genre_info['watch_count'])} {movie['genre']} movies highly (avg {genre_info['avg_rating']:.1f}⭐)"
-                    explanation_type = "genre_preference"
-            
-            # Check if similar to top-rated movies
-            elif top_rated_movies and movie.get('genre'):
-                similar_top = [m for m in top_rated_movies if m.get('genre') == movie.get('genre')]
-                if similar_top:
-                    reason = f"Similar to '{similar_top[0]['title']}' which you rated {similar_top[0]['rating']:.1f}⭐"
-                    explanation_type = "similar_to_liked"
-            
-            # Trending with high engagement
-            elif movie.get('review_count', 0) >= 5 and movie.get('avg_rating', 0) >= 4.0:
-                reason = f"Trending: {int(movie['review_count'])} reviews with {movie['avg_rating']:.1f}⭐ rating"
-                explanation_type = "trending"
-            
-            # High rating
-            elif movie.get('avg_rating', 0) >= 4.0:
-                reason = f"Highly rated by critics ({movie['avg_rating']:.1f}⭐)"
-                explanation_type = "high_rated"
-            
-            # Fallback
-            else:
-                reason = "Recommended for you"
-                explanation_type = "general"
-            
-            movie['recommendation_reason'] = reason
-            movie['explanation_type'] = explanation_type
-            if preferred_genres and movie.get('genre') in [g['genre'] for g in preferred_genres]:
-                movie['recommendation_reason'] = f"Based on your love for {movie['genre']}"
-            elif movie.get('review_count', 0) >= 5:
-                movie['recommendation_reason'] = "Trending now"
-            else:
-                movie['recommendation_reason'] = "Highly rated"
-        
-        return jsonify({
-            "recommendations": recommendations[:10],
-            "preferred_genres": [g['genre'] for g in preferred_genres],
-            "algorithm": "rule-based",
-            "user_watch_count": len(watched_movie_ids)
-        })
-        
-    except mysql.connector.Error as e:
-        logger.exception("Failed to generate recommendations for user_id=%s", user_id)
+        return jsonify(load_user_preferences(cursor, user_id))
+    except mysql.connector.Error:
+        logger.exception("Failed to fetch onboarding preferences for user_id=%s", user_id)
         return jsonify({"message": "Internal server error"}), 500
     finally:
         if conn:
             conn.close()
 
 
-if __name__ == "__main__":
-    # Register a generic error handler to log unexpected exceptions
-    @app.errorhandler(Exception)
-    def handle_exception(e):
-        logger.exception("Unhandled exception: %s", e)
+@app.route("/api/onboarding/preferences", methods=["POST"])
+@require_auth
+def save_onboarding_preferences():
+    user_id = request.user.get("user_id")
+    data = request.json or {}
+    favorite_genres = data.get("favorite_genres") or []
+    favorite_languages = data.get("favorite_languages") or []
+    favorite_moods = data.get("favorite_moods") or []
+
+    if not isinstance(favorite_genres, list) or not isinstance(favorite_languages, list) or not isinstance(favorite_moods, list):
+        return jsonify({"message": "Preferences must be arrays"}), 400
+
+    favorite_genres = [str(item).strip() for item in favorite_genres if str(item).strip()][:5]
+    favorite_languages = [str(item).strip() for item in favorite_languages if str(item).strip()][:5]
+    favorite_moods = [str(item).strip().lower() for item in favorite_moods if str(item).strip()][:5]
+    onboarding_completed = bool(favorite_genres or favorite_languages or favorite_moods)
+
+    conn = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO user_preferences (user_id, favorite_genres, favorite_languages, favorite_moods, onboarding_completed)
+            VALUES (%s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                favorite_genres = VALUES(favorite_genres),
+                favorite_languages = VALUES(favorite_languages),
+                favorite_moods = VALUES(favorite_moods),
+                onboarding_completed = VALUES(onboarding_completed)
+            """,
+            (
+                user_id,
+                json.dumps(favorite_genres),
+                json.dumps(favorite_languages),
+                json.dumps(favorite_moods),
+                int(onboarding_completed),
+            ),
+        )
+        conn.commit()
+        return jsonify({
+            "message": "Preferences saved",
+            "favorite_genres": favorite_genres,
+            "favorite_languages": favorite_languages,
+            "favorite_moods": favorite_moods,
+            "onboarding_completed": onboarding_completed,
+        })
+    except mysql.connector.Error:
+        logger.exception("Failed to save onboarding preferences for user_id=%s", user_id)
         return jsonify({"message": "Internal server error"}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+@app.route("/api/user/taste-profile", methods=["GET"])
+@require_auth
+def get_taste_profile():
+    user_id = request.user.get("user_id")
+    conn = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+        return jsonify(build_taste_profile(cursor, user_id))
+    except mysql.connector.Error:
+        logger.exception("Failed to build taste profile for user_id=%s", user_id)
+        return jsonify({"message": "Internal server error"}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+@app.route("/api/recommendations", methods=["GET"])
+@require_auth
+def get_recommendations():
+    user_id = request.user.get("user_id")
+    conn = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor(dictionary=True)
+
+        profile = build_taste_profile(cursor, user_id)
+        preferences = profile["preferences"]
+
+        cursor.execute(
+            """
+            SELECT r.movie_id, r.rating, m.title, m.genre, m.language
+            FROM reviews r
+            JOIN movies m ON r.movie_id = m.movie_id
+            WHERE r.user_id = %s
+            ORDER BY r.rating DESC, r.review_date DESC
+            """,
+            (user_id,),
+        )
+        user_reviews = cursor.fetchall()
+        watched_movie_ids = [row["movie_id"] for row in user_reviews]
+        top_rated_movies = [row for row in user_reviews if float(row.get("rating") or 0) >= 4][:5]
+
+        liked_genres = {}
+        liked_languages = {}
+        for review in user_reviews:
+            rating = float(review.get("rating") or 0)
+            if rating >= 4 and review.get("genre"):
+                liked_genres[review["genre"]] = liked_genres.get(review["genre"], 0) + 1
+            if rating >= 4 and review.get("language"):
+                liked_languages[review["language"]] = liked_languages.get(review["language"], 0) + 1
+
+        cursor.execute(
+            """
+            SELECT m.*,
+                   COALESCE(AVG(r.rating), 0) AS avg_rating,
+                   COUNT(r.review_id) AS review_count
+            FROM movies m
+            LEFT JOIN reviews r ON m.movie_id = r.movie_id
+            GROUP BY m.movie_id
+            ORDER BY m.release_year DESC, m.movie_id DESC
+            """
+        )
+        candidates = cursor.fetchall()
+
+        recommendations = []
+        for movie in candidates:
+            if movie["movie_id"] in watched_movie_ids:
+                continue
+
+            score = 0.0
+            signals = []
+            explanation_type = "general"
+            movie_genre = movie.get("genre")
+            movie_language = movie.get("language")
+            movie_moods = [
+                mood for mood, mapped_genres in MOOD_GENRE_MAP.items()
+                if movie_genre in mapped_genres
+            ]
+
+            if movie_genre and movie_genre in preferences["favorite_genres"]:
+                score += 3
+                signals.append(f"Matches your favorite {movie_genre.lower()} picks")
+                explanation_type = "genre_preference"
+            elif movie_genre and movie_genre in liked_genres:
+                score += 3 + min(liked_genres[movie_genre], 2)
+                signals.append(f"You rate {movie_genre.lower()} movies highly")
+                explanation_type = "genre_preference"
+
+            if movie_language and movie_language in preferences["favorite_languages"]:
+                score += 2
+                signals.append(f"Fits your {movie_language.lower()} watch pattern")
+                if explanation_type == "general":
+                    explanation_type = "language_preference"
+            elif movie_language and movie_language in liked_languages:
+                score += 2
+                signals.append(f"Matches your preferred {movie_language.lower()} titles")
+                if explanation_type == "general":
+                    explanation_type = "language_preference"
+
+            matched_moods = [mood for mood in preferences["favorite_moods"] if mood in movie_moods]
+            if matched_moods:
+                score += 2 * len(matched_moods)
+                signals.append(f"Leans {matched_moods[0]}")
+                if explanation_type == "general":
+                    explanation_type = "mood_match"
+
+            if top_rated_movies and any(top_movie.get("genre") == movie_genre for top_movie in top_rated_movies):
+                score += 4
+                reference = next(top_movie for top_movie in top_rated_movies if top_movie.get("genre") == movie_genre)
+                signals.append(f"Close to '{reference['title']}' that you liked")
+                explanation_type = "similar_to_liked"
+
+            community_rating = float(movie.get("avg_rating") or 0)
+            review_count = int(movie.get("review_count") or 0)
+            score += community_rating
+            score += min(review_count / 5, 2)
+
+            if community_rating >= 4.3 and review_count >= 3:
+                signals.append(f"Community favorite at {community_rating:.1f} stars")
+                if explanation_type == "general":
+                    explanation_type = "high_rated"
+            elif review_count >= 5:
+                signals.append("Trending with strong review activity")
+                if explanation_type == "general":
+                    explanation_type = "trending"
+
+            movie["recommendation_score"] = round(score, 2)
+            movie["recommendation_reason"] = signals[0] if signals else "Popular in the catalog right now"
+            movie["explanation_type"] = explanation_type
+            recommendations.append(movie)
+
+        recommendations.sort(
+            key=lambda movie: (
+                float(movie.get("recommendation_score") or 0),
+                float(movie.get("avg_rating") or 0),
+                int(movie.get("review_count") or 0),
+                int(movie.get("release_year") or 0),
+            ),
+            reverse=True,
+        )
+
+        return jsonify({
+            "recommendations": recommendations[:10],
+            "preferred_genres": profile["insights"]["top_genres"] or preferences["favorite_genres"],
+            "algorithm": "personalized-onboarding-v1",
+            "user_watch_count": len(watched_movie_ids),
+            "taste_summary": profile["summary"],
+            "onboarding_completed": preferences["onboarding_completed"],
+        })
+
+    except mysql.connector.Error:
+        logger.exception("Failed to generate recommendations for user_id=%s", user_id)
+        return jsonify({"message": "Internal server error"}), 500
+    finally:
+        if conn:
+            conn.close()
 
 @app.route("/api/trust-heatmap/<int:movie_id>", methods=["GET"])
 def get_trust_heatmap(movie_id):

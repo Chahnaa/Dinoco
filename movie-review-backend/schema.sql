@@ -11,6 +11,28 @@ CREATE TABLE IF NOT EXISTS users (
     role ENUM('user','admin') DEFAULT 'user'
 );
 
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id INT PRIMARY KEY,
+    favorite_genres JSON,
+    favorite_languages JSON,
+    favorite_moods JSON,
+    onboarding_completed TINYINT(1) DEFAULT 0,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS password_reset_otps (
+    reset_id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    code_hash VARCHAR(255) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    consumed TINYINT(1) DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX (user_id),
+    INDEX (expires_at),
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
 -- Movies Table
 CREATE TABLE IF NOT EXISTS movies (
     movie_id INT AUTO_INCREMENT PRIMARY KEY,

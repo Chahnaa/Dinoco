@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { FaChartLine, FaSearch, FaStar, FaUserFriends } from "react-icons/fa";
-import { getMovies } from "../api/api";
+import { getMovies, getOnboardingPreferences, getTasteProfile, saveOnboardingPreferences } from "../api/api";
 import { getWatchlistIds, subscribeWatchlist } from "../utils/watchlist";
 import MovieCard from "../components/MovieCard";
 import Recommendations from "../components/Recommendations";
 import MovieNightPlanner from "../components/MovieNightPlanner";
+import OnboardingModal from "../components/OnboardingModal";
+import TasteProfileCard from "../components/TasteProfileCard";
 
 const SearchIcon = FaSearch as unknown as React.ComponentType<{ className?: string }>;
 const UsersIcon = FaUserFriends as unknown as React.ComponentType<{ className?: string }>;
@@ -26,6 +28,24 @@ interface Movie {
   description?: string;
 }
 
+interface PreferencesState {
+  favorite_genres: string[];
+  favorite_languages: string[];
+  favorite_moods: string[];
+  onboarding_completed: boolean;
+}
+
+interface TasteProfile {
+  summary: string;
+  preferences: PreferencesState;
+  insights: {
+    top_genres: string[];
+    top_languages: string[];
+    dominant_moods: string[];
+    review_count: number;
+  };
+}
+
 const Home: React.FC = () => {
   const [movies, setMovies] = useState<Movie[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,6 +53,11 @@ const Home: React.FC = () => {
   const [genre, setGenre] = useState("All");
   const [showFilters, setShowFilters] = useState(false);
   const [watchlistIds, setWatchlistIds] = useState<number[]>([]);
+  const [tasteProfile, setTasteProfile] = useState<TasteProfile | null>(null);
+  const [preferences, setPreferences] = useState<PreferencesState | null>(null);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [savingOnboarding, setSavingOnboarding] = useState(false);
+  const [recommendationRefreshKey, setRecommendationRefreshKey] = useState(0);
 
   useEffect(() => {
     setLoading(true);
@@ -45,6 +70,36 @@ const Home: React.FC = () => {
   useEffect(() => {
     setWatchlistIds(getWatchlistIds());
     return subscribeWatchlist(setWatchlistIds);
+  }, []);
+
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) {
+      setTasteProfile(null);
+      setPreferences(null);
+      setShowOnboarding(false);
+      return;
+    }
+
+    getOnboardingPreferences()
+      .then((res) => {
+        const nextPreferences = {
+          favorite_genres: res.data.favorite_genres || [],
+          favorite_languages: res.data.favorite_languages || [],
+          favorite_moods: res.data.favorite_moods || [],
+          onboarding_completed: Boolean(res.data.onboarding_completed),
+        };
+        setPreferences(nextPreferences);
+        setShowOnboarding(!nextPreferences.onboarding_completed);
+      })
+      .catch(() => {
+        setPreferences(null);
+        setShowOnboarding(false);
+      });
+
+    getTasteProfile()
+      .then((res) => setTasteProfile(res.data))
+      .catch(() => setTasteProfile(null));
   }, []);
 
   const genres = useMemo(() => {
@@ -67,8 +122,46 @@ const Home: React.FC = () => {
     [movies, watchlistIds]
   )
 
+  const handleSaveOnboarding = (payload: {
+    favorite_genres: string[];
+    favorite_languages: string[];
+    favorite_moods: string[];
+  }) => {
+    setSavingOnboarding(true);
+    saveOnboardingPreferences(payload)
+      .then(() => Promise.all([getOnboardingPreferences(), getTasteProfile()]))
+      .then(([preferencesResponse, profileResponse]) => {
+        setPreferences({
+          favorite_genres: preferencesResponse.data.favorite_genres || [],
+          favorite_languages: preferencesResponse.data.favorite_languages || [],
+          favorite_moods: preferencesResponse.data.favorite_moods || [],
+          onboarding_completed: Boolean(preferencesResponse.data.onboarding_completed),
+        });
+        setTasteProfile(profileResponse.data);
+        setShowOnboarding(false);
+        setRecommendationRefreshKey((current) => current + 1);
+      })
+      .catch(() => {
+        alert("Failed to save your taste profile. Please try again.");
+      })
+      .finally(() => setSavingOnboarding(false));
+  }
+
+  const getTrendingPoster = (movie: Movie) => {
+    if (movie.poster_url?.startsWith("/")) {
+      return `${window.location.origin}${movie.poster_url}`
+    }
+
+    if (movie.poster_url) {
+      return movie.poster_url
+    }
+
+    return "https://placehold.co/300x450/0f172a/ffffff?text=Poster"
+  }
+
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-10">
+    <>
+      <div className="mx-auto flex max-w-6xl flex-col gap-10">
       <section className="hero-gradient hero-glow relative left-1/2 right-1/2 w-screen -ml-[50vw] -mr-[50vw] overflow-hidden px-5 py-6 lg:px-12">
         <div className="hero-backdrop" aria-hidden="true" />
         <div className="hero-grain" aria-hidden="true" />
@@ -138,6 +231,13 @@ const Home: React.FC = () => {
         <MovieNightPlanner />
       </section>
 
+      {tasteProfile && (
+        <TasteProfileCard
+          profile={tasteProfile}
+          onEdit={() => setShowOnboarding(true)}
+        />
+      )}
+
       {watchlistMovies.length > 0 && (
         <section className="glass flex w-full flex-col gap-4 rounded-3xl border border-slate-800/60 p-5">
           <div className="flex w-full flex-wrap items-center justify-between gap-4">
@@ -172,12 +272,10 @@ const Home: React.FC = () => {
             >
               <div className="aspect-[2/3] w-full bg-slate-900">
                   <img
-                    src={movie.poster_url?.startsWith("/")
-                      ? `${window.location.origin}${movie.poster_url}`
-                      : movie.poster_url || "/posters/inception.jpg"}
-                  alt={movie.title}
-                  className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                />
+                    src={getTrendingPoster(movie)}
+                    alt={movie.title}
+                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                  />
               </div>
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
               <div className="absolute bottom-0 left-0 right-0 p-3">
@@ -190,11 +288,9 @@ const Home: React.FC = () => {
       </section>
 
       {/* Recommendations Section */}
-      {localStorage.getItem("token") && (
-        <section className="w-full">
-          <Recommendations />
-        </section>
-      )}
+      <section className="w-full">
+        <Recommendations refreshKey={recommendationRefreshKey} />
+      </section>
 
       <section className="glass flex w-full flex-col gap-4 rounded-3xl border border-slate-800/60 p-5" id="movies">
         <div className="flex w-full flex-wrap items-center justify-between gap-4">
@@ -314,7 +410,17 @@ const Home: React.FC = () => {
           <p className="text-xs text-slate-400">Audience sentiment score</p>
         </div>
       </section>
-    </div>
+      </div>
+      <OnboardingModal
+        open={showOnboarding}
+        submitting={savingOnboarding}
+        initialGenres={preferences?.favorite_genres || []}
+        initialLanguages={preferences?.favorite_languages || []}
+        initialMoods={preferences?.favorite_moods || []}
+        onClose={() => setShowOnboarding(false)}
+        onSubmit={handleSaveOnboarding}
+      />
+    </>
   );
 };
 
