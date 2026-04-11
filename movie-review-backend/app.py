@@ -3,6 +3,7 @@ from flask_cors import CORS
 import mysql.connector
 import os
 import json
+import re
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
 import logging
@@ -43,6 +44,14 @@ MOOD_GENRE_MAP = {
     "intense": {"Thriller", "Crime", "Horror", "Action"},
     "inspiring": {"Biography", "Sport", "Documentary", "Drama"},
 }
+
+EMAIL_PATTERN = re.compile(
+    r"^[A-Za-z0-9._%+-]+@(?!(?:\d+\.)+\d+$)(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$"
+)
+
+
+def is_valid_email(email):
+    return bool(email and EMAIL_PATTERN.fullmatch(str(email).strip()))
 
 
 def create_jwt_token(user_id, email, role):
@@ -491,6 +500,8 @@ def register():
     password = data.get("password")
     if not name or not email or not password:
         return jsonify({"message": "name, email and password required"}), 400
+    if not is_valid_email(email):
+        return jsonify({"message": "Enter a valid email address"}), 400
 
     hashed = generate_password_hash(password)
     conn = None
@@ -521,6 +532,8 @@ def login():
     password = data.get("password")
     if not email or not password:
         return jsonify({"message": "email and password required"}), 400
+    if not is_valid_email(email):
+        return jsonify({"message": "Enter a valid email address"}), 400
 
     conn = None
     try:
@@ -555,6 +568,8 @@ def verify_login_otp():
     code = data.get("code")
     if not email or not code:
         return jsonify({"message": "email and code required"}), 400
+    if not is_valid_email(email):
+        return jsonify({"message": "Enter a valid email address"}), 400
 
     conn = None
     try:
@@ -598,6 +613,8 @@ def request_password_reset():
     email = data.get("email")
     if not email:
         return jsonify({"message": "email required"}), 400
+    if not is_valid_email(email):
+        return jsonify({"message": "Enter a valid email address"}), 400
 
     conn = None
     try:
@@ -631,6 +648,8 @@ def confirm_password_reset():
 
     if not email or not code or not new_password:
         return jsonify({"message": "email, code and new_password required"}), 400
+    if not is_valid_email(email):
+        return jsonify({"message": "Enter a valid email address"}), 400
 
     if len(str(new_password)) < 6:
         return jsonify({"message": "Password must be at least 6 characters"}), 400

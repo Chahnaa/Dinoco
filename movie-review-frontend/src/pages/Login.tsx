@@ -11,6 +11,10 @@ import { motion } from 'framer-motion'
 
 type AuthMode = 'signin' | 'signup' | 'otp' | 'forgot' | 'reset'
 
+const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@(?!(?:\d+\.)+\d+$)(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/
+
+const isValidEmail = (value: string) => EMAIL_PATTERN.test(value.trim())
+
 const Login: React.FC = () => {
   const [mode, setMode] = useState<AuthMode>('signin')
   const [name, setName] = useState('')
@@ -45,6 +49,10 @@ const Login: React.FC = () => {
 
   const handleSignIn = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!isValidEmail(email)) {
+      alert('Enter a valid email address')
+      return
+    }
     loginUser({ email, password })
       .then(res => {
         if (res.data?.otp_required) {
@@ -65,6 +73,10 @@ const Login: React.FC = () => {
   const handleVerifyOtp = (e: React.FormEvent) => {
     e.preventDefault()
     if (!otpCode.trim()) return
+    if (!isValidEmail(otpEmail)) {
+      alert('Enter a valid email address')
+      return
+    }
     verifyLoginOtp({ email: otpEmail, code: otpCode })
       .then(res => {
         localStorage.setItem('user', JSON.stringify(res.data.user))
@@ -81,6 +93,10 @@ const Login: React.FC = () => {
     e.preventDefault()
     if (!name.trim()) {
       alert('Name is required')
+      return
+    }
+    if (!isValidEmail(email)) {
+      alert('Enter a valid email address')
       return
     }
     if (password !== confirmPassword) {
@@ -103,6 +119,10 @@ const Login: React.FC = () => {
 
   const handleRequestReset = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!isValidEmail(email)) {
+      alert('Enter a valid email address')
+      return
+    }
     requestPasswordReset({ email })
       .then((res) => {
         setResetEmail(email)
@@ -118,6 +138,10 @@ const Login: React.FC = () => {
 
   const handleConfirmReset = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!isValidEmail(resetEmail)) {
+      alert('Enter a valid email address')
+      return
+    }
     if (resetPassword !== resetConfirmPassword) {
       alert('Passwords do not match')
       return
