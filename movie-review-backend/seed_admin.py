@@ -12,12 +12,15 @@ DB_CONFIG = {
     "database": os.getenv("DB_NAME", "movie_review_db"),
 }
 
-ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "chahnaasumeet@gmail.com")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "Admin123!")
+ADMIN_EMAIL = os.getenv("ADMIN_EMAIL")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
 ADMIN_NAME = os.getenv("ADMIN_NAME", "Admin")
 
 
 def main():
+    if not ADMIN_EMAIL or not ADMIN_PASSWORD:
+        raise SystemExit("Set ADMIN_EMAIL and ADMIN_PASSWORD first.")
+
     conn = mysql.connector.connect(**DB_CONFIG)
     cursor = conn.cursor(dictionary=True)
 
@@ -42,9 +45,6 @@ def main():
     conn.commit()
     conn.close()
 
-    print("Admin credentials:")
-    print(f"  Email: {ADMIN_EMAIL}")
-    print(f"  Password: {ADMIN_PASSWORD}")
 
 
 if __name__ == "__main__":

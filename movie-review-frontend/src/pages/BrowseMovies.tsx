@@ -46,11 +46,6 @@ const BrowseMovies: React.FC = () => {
     return ["All", ...Array.from(values)];
   }, [movies]);
 
-  const years = React.useMemo(() => {
-    const values = new Set(movies.map(movie => movie.release_year).filter(Boolean) as number[]);
-    return ["All", ...Array.from(values).sort((a, b) => b - a)];
-  }, [movies]);
-
   const filteredMovies = React.useMemo(() => {
     let result = movies.filter(movie => {
       const matchesSearch = movie.title.toLowerCase().includes(search.toLowerCase());

@@ -1,4 +1,5 @@
 import React from "react";
+import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { FaBookmark, FaRegBookmark, FaStar } from "react-icons/fa";
 import { isWatchlisted, subscribeWatchlist, toggleWatchlistId } from "../utils/watchlist";
@@ -27,12 +28,7 @@ const MovieCard: React.FC<{ movie: Movie }> = ({ movie }) => {
   const movieId = movie.movie_id ?? (movie as { id?: number }).id;
   const [isSaved, setIsSaved] = React.useState(false);
   
-  // Use local poster paths directly; proxy only external URLs to avoid CORS issues
-  const posterUrl = movie.poster_url
-    ? movie.poster_url.startsWith("/")
-      ? `${window.location.origin}${movie.poster_url}`
-      : `http://127.0.0.1:5002/api/proxy-image?url=${encodeURIComponent(movie.poster_url)}`
-    : undefined;
+  const posterUrl = movie.poster_url || undefined;
 
   // Generate SVG poster with gradient and movie title
   const colors = [
@@ -113,12 +109,12 @@ const MovieCard: React.FC<{ movie: Movie }> = ({ movie }) => {
             {movie.release_year || "Unknown"} • {movie.language || "English"}
           </p>
         </div>
-        <a
-          href={movieId ? `/movie/${movieId}` : "/browse"}
+        <Link
+          to={movieId ? `/movie/${movieId}` : "/browse"}
           className="inline-flex w-full items-center justify-center rounded-xl border border-slate-700/70 bg-slate-900/60 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-white transition group-hover:border-red-400/60 group-hover:text-white"
         >
           View Details
-        </a>
+        </Link>
       </div>
     </motion.div>
   );

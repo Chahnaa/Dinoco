@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react'
-import { FaChartBar, FaFilm, FaUsers, FaStar, FaClock } from 'react-icons/fa'
 import { getMovies, getStats, deleteMovie, editMovie, addMovie, getAdminAnalytics } from '../api/api'
 
 type Stats = {
@@ -50,10 +49,6 @@ type Movie = {
   description?: string
   poster_url?: string
 }
-
-const FilmIcon = FaFilm as unknown as React.ComponentType<{ className?: string }>
-const UsersIcon = FaUsers as unknown as React.ComponentType<{ className?: string }>
-const ChartIcon = FaChartBar as unknown as React.ComponentType<{ className?: string }>
 
 const AdminDashboard: React.FC = () => {
   const [stats, setStats] = useState<Stats | null>(null)

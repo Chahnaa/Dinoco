@@ -1,13 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams, Link } from "react-router-dom";
-import { motion } from "framer-motion";
 import { FaArrowLeft, FaBookmark, FaRegBookmark, FaStar } from "react-icons/fa";
-import { getReviews, addReview, getMovieDetails } from "../api/api";
-import ReviewCard from "../components/ReviewCard";
+import { getReviews, getMovieDetails } from "../api/api";
 import ReviewSystem from "../components/ReviewSystem";
 import AudienceMoodMeter from "../components/AudienceMoodMeter";
-import ReviewSummary from "../components/ReviewSummary";
-import RatingTimeline, { RatingPoint } from "../components/RatingTimeline";
 import MovieBadges from "../components/MovieBadges";
 import ThrillPulse from "../components/ThrillPulse";
 import { isWatchlisted, subscribeWatchlist, toggleWatchlistId } from "../utils/watchlist";
@@ -29,14 +25,10 @@ interface Review {
 const MovieDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [reviews, setReviews] = useState<Review[]>([]);
-  const [newComment, setNewComment] = useState("");
-  const [newRating, setNewRating] = useState(5);
   const [selectedMood, setSelectedMood] = useState<"mindBlowing" | "lovedIt" | "good" | "meh" | "boring" | null>(null);
-  const [reactionsByReview, setReactionsByReview] = useState<Record<number, Record<string, number>>>({});
   const [movie, setMovie] = useState<{ title?: string; genre?: string; language?: string; release_year?: number; avg_rating?: number; review_count?: number; duration_minutes?: number; poster_url?: string; description?: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [isSaved, setIsSaved] = useState(false);
-  const maxCommentLength = 400;
 
   useEffect(() => {
     if (!id) return;
@@ -57,26 +49,6 @@ const MovieDetails: React.FC = () => {
     setIsSaved(isWatchlisted(movieId));
     return subscribeWatchlist((ids) => setIsSaved(ids.includes(movieId)));
   }, [id]);
-
-  const submitReview = () => {
-    const userStr = localStorage.getItem('user');
-    if (!userStr) {
-      alert('Please login to submit a review');
-      return;
-    }
-    if (!id || !newComment.trim()) return;
-    const user = JSON.parse(userStr);
-    addReview({ user_id: user.user_id, movie_id: Number(id), rating: newRating, comment: newComment })
-      .then(() => {
-        setNewComment('');
-        setNewRating(5);
-        getReviews(Number(id)).then(res => setReviews(res.data));
-      })
-      .catch(err => {
-        console.error(err);
-        alert('Failed to submit review. Please try again.');
-      });
-  };
 
   const averageRating = useMemo(() => {
     if (reviews.length === 0) return 0;
@@ -105,14 +77,6 @@ const MovieDetails: React.FC = () => {
 
   const handleMoodSelect = (mood: "mindBlowing" | "lovedIt" | "good" | "meh" | "boring") => {
     setSelectedMood(mood);
-    const ratingMap: Record<typeof mood, number> = {
-      mindBlowing: 5,
-      lovedIt: 4,
-      good: 3,
-      meh: 2,
-      boring: 1,
-    };
-    setNewRating(ratingMap[mood]);
   };
 
   const avgRatingValue = useMemo(() => {
@@ -128,47 +92,6 @@ const MovieDetails: React.FC = () => {
     }
     return reviews.length;
   }, [movie?.review_count, reviews.length]);
-
-  const ratingTimeline = useMemo<RatingPoint[]>(() => {
-    const base = averageRating || 3.5;
-    const variance = reviews.length ? Math.min(0.6, reviews.length / 20) : 0.2;
-    const now = new Date();
-    const points: RatingPoint[] = [];
-    for (let i = 5; i >= 0; i -= 1) {
-      const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const label = date.toLocaleString("en-US", { month: "short" });
-      const offset = ((i % 3) - 1) * variance;
-      const value = Math.max(0, Math.min(5, Number((base + offset).toFixed(1))));
-      points.push({ label, average: value });
-    }
-    return points;
-  }, [averageRating, reviews.length]);
-
-  const handleReaction = (reviewId: number, emoji: string) => {
-    setReactionsByReview(prev => {
-      const current = prev[reviewId] || {};
-      return {
-        ...prev,
-        [reviewId]: {
-          ...current,
-          [emoji]: (current[emoji] || 0) + 1,
-        },
-      };
-    });
-  };
-
-  const topReviewId = useMemo(() => {
-    let topId: number | null = null;
-    let topTotal = 0;
-    Object.entries(reactionsByReview).forEach(([id, counts]) => {
-      const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
-      if (total > topTotal) {
-        topTotal = total;
-        topId = Number(id);
-      }
-    });
-    return topId;
-  }, [reactionsByReview]);
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-10">
@@ -220,7 +143,11 @@ const MovieDetails: React.FC = () => {
                 {movie?.description || "An atmospheric journey through neon-lit streets where every choice reshapes the story. Drop your review and let the community decide the ending."}
             </p>
             <div className="flex flex-wrap gap-3">
-              <button className="btn-primary">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => document.getElementById("reviews")?.scrollIntoView({ behavior: "smooth" })}
+              >
                 Add Review
               </button>
               <button
@@ -286,13 +213,14 @@ const MovieDetails: React.FC = () => {
         </div>
       </section>
 
-      <section className="space-y-6">
+      <section id="reviews" className="space-y-6">
         <h2 className="text-2xl font-semibold text-white">Reviews & Ratings</h2>
         {!loading && id && (
           <ReviewSystem 
             movieId={Number(id)} 
             onReviewSubmitted={() => {
               getReviews(Number(id)).then(res => setReviews(res.data));
+              getMovieDetails(Number(id)).then(res => setMovie(res.data));
             }}
           />
         )}

@@ -33,6 +33,17 @@ CREATE TABLE IF NOT EXISTS password_reset_otps (
     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS login_otps (
+    otp_id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    code_hash VARCHAR(255) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    consumed TINYINT(1) DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX (user_id),
+    INDEX (expires_at)
+);
+
 -- Movies Table
 CREATE TABLE IF NOT EXISTS movies (
     movie_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -42,7 +53,11 @@ CREATE TABLE IF NOT EXISTS movies (
     release_year YEAR,
     duration_minutes INT,
     poster_url VARCHAR(255),
-    description TEXT
+    description TEXT,
+    INDEX idx_movies_title (title),
+    INDEX idx_movies_genre (genre),
+    INDEX idx_movies_release_year (release_year),
+    INDEX idx_movies_language (language)
 );
 
 -- Reviews Table
@@ -55,28 +70,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     review_date DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY unique_user_movie_review (user_id, movie_id),
+    INDEX idx_reviews_movie_rating (movie_id, rating),
     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE SET NULL,
     FOREIGN KEY (movie_id) REFERENCES movies(movie_id) ON DELETE CASCADE
 );
-
--- =============================================
--- OPTIMIZED INDEXES FOR PERFORMANCE
--- =============================================
-
--- Search optimization: Index on movie title
-CREATE INDEX IF NOT EXISTS idx_movies_title ON movies(title);
-
--- Filter optimization: Indexes on genre and release_year
-CREATE INDEX IF NOT EXISTS idx_movies_genre ON movies(genre);
-CREATE INDEX IF NOT EXISTS idx_movies_release_year ON movies(release_year);
-CREATE INDEX IF NOT EXISTS idx_movies_language ON movies(language);
-
--- Sorting optimization: Composite index for rating queries
-CREATE INDEX IF NOT EXISTS idx_reviews_movie_rating ON reviews(movie_id, rating);
-
--- Join optimization: Foreign key indexes
-CREATE INDEX IF NOT EXISTS idx_reviews_user_id ON reviews(user_id);
-
--- Performance: Recent movies and reviews
-CREATE INDEX IF NOT EXISTS idx_movies_id ON movies(movie_id);
-CREATE INDEX IF NOT EXISTS idx_reviews_movie_id ON reviews(movie_id);

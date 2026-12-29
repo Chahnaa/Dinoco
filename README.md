@@ -6,78 +6,58 @@ Movie Review application with a Python backend and a React + TypeScript frontend
 - movie-review-backend: Flask API, database schema, and Docker setup
 - movie-review-frontend: React app with Tailwind styling
 
+## Features
+
+- Email-code sign-in and password reset
+- Reviews and star ratings, one per person per film
+- Recommendations based on your taste, with the reason for each pick
+- Browse by mood, genre, rating or title
+- Admin dashboard for managing films and viewing activity
+
 ## Run Locally
 
-Use two terminals: one for the backend and one for the frontend.
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and [Node.js](https://nodejs.org/). Start Docker Desktop, then use two terminals.
 
-### 1. Start the backend
-
-Make sure Docker Desktop is installed and running first.
+**1. Backend** (http://127.0.0.1:5002)
 
 ```bash
-open -a Docker
+cd movie-review-backend
+docker compose up --build
 ```
 
-Then start the backend from the project root:
+The first start creates the database and adds 56 sample films. If you ran an older version, its database is kept. To start fresh, run `docker compose down -v` first. This deletes all local accounts and reviews.
+
+**2. Frontend** (http://localhost:3000)
 
 ```bash
-cd "/Users/chahnasumeet/Movie Review/movie-review-backend"
-docker-compose up --build
-```
-
-The backend will be available at:
-
-```bash
-http://127.0.0.1:5002
-```
-
-Keep this terminal running.
-
-### 2. Start the frontend
-
-Open a second terminal and run:
-
-```bash
-cd "/Users/chahnasumeet/Movie Review/movie-review-frontend"
+cd movie-review-frontend
 npm install
 npm start
 ```
 
-The frontend will be available at:
+No email server is needed locally: login codes appear on the sign-in page.
+
+### Create an admin account
+
+With the backend running, choose your own email and password:
 
 ```bash
-http://localhost:3000
+cd movie-review-backend
+docker compose exec -e ADMIN_EMAIL=you@example.com -e ADMIN_PASSWORD=choose-a-password backend python seed_admin.py
 ```
 
-The frontend is already configured to call the backend at:
+## Test
+
+The backend tests need the database from step 1 to be running. They add test accounts and reviews to it.
 
 ```bash
-http://127.0.0.1:5002/api
+cd movie-review-backend
+pip install -r requirements.txt pytest
+pytest
+
+cd ../movie-review-frontend
+npm test
 ```
-
-### 3. Open the website
-
-Open this URL in your browser:
-
-```bash
-http://localhost:3000
-```
-
-## Stop the app
-
-To stop the frontend, press `Ctrl + C` in the frontend terminal.
-
-To stop the backend, press `Ctrl + C` in the backend terminal, then optionally clean up containers with:
-
-```bash
-cd "/Users/chahnasumeet/Movie Review/movie-review-backend"
-docker-compose down
-```
-
-## Notes
-
-- If you see a Docker warning about `version` being obsolete in `docker-compose.yml`, it is not blocking startup.
-- If Docker is not running, `docker-compose up --build` will fail until Docker Desktop has fully started.
 
 ## Deploy on Render (Permanent Link)
 This repo includes `render.yaml` for a two-service deployment (Flask API + React static site).
@@ -88,9 +68,10 @@ This repo includes `render.yaml` for a two-service deployment (Flask API + React
 	 - Backend service:
 		 - `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`
 		 - `SECRET_KEY`
-		 - Optional email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_USE_TLS`
+		 - Email, needed for sign-in codes: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_USE_TLS`
 	 - Frontend service:
 		 - `REACT_APP_API_URL` = https://<your-backend-service>.onrender.com/api
+   Do not set `APP_ENV=development` on a public site: it shows login codes to anyone.
 4. Deploy. Render will build the frontend and publish a permanent URL.
 
 See `SETUP_PROGRESS.md` for additional setup details.

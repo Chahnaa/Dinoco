@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { API_URL } from "../api/api";
 
 interface HeatmapData {
   rating_consistency: number;
@@ -27,7 +28,7 @@ const TrustHeatmap: React.FC<TrustHeatmapProps> = ({ movieId, showDetails = fals
   useEffect(() => {
     const fetchHeatmap = async () => {
       try {
-        const response = await fetch(`http://127.0.0.1:5002/api/trust-heatmap/${movieId}`);
+        const response = await fetch(`${API_URL}/trust-heatmap/${movieId}`);
         if (!response.ok) throw new Error("Failed to fetch trust heatmap");
         const data = await response.json();
         setHeatmapData(data);

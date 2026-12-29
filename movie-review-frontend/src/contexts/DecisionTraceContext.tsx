@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useCallback } from "react";
+import { API_URL } from "../api/api";
 
 interface DecisionTraceContextType {
   currentPath: string[];
@@ -44,9 +45,12 @@ export const DecisionTraceProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const timeSpent = Math.round((Date.now() - startTime) / 1000);
       
-      const response = await fetch('http://127.0.0.1:5002/api/decision-trace', {
+      const response = await fetch(`${API_URL}/decision-trace`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(localStorage.getItem('token') ? { Authorization: `Bearer ${localStorage.getItem('token')}` } : {}),
+        },
         body: JSON.stringify({
           user_id: userId,
           movie_id: movieId,

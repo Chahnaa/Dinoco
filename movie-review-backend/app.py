@@ -10,6 +10,7 @@ import logging
 from datetime import datetime, timedelta
 import secrets
 import smtplib
+import time
 from email.message import EmailMessage
 from functools import wraps
 import jwt
@@ -32,8 +33,16 @@ DB_CONFIG = {
     "database": os.getenv("DB_NAME", "movie_review_db"),
 }
 
+# In development the API returns one-time codes in its responses, so the app can
+# be used without an email server. Never set this on a public deployment.
+IS_DEV = os.getenv("APP_ENV", "production").lower() == "development"
+
+SECRET_KEY = os.getenv("SECRET_KEY") or ("local-development-only-secret-key-0000" if IS_DEV else None)
+if not SECRET_KEY:
+    raise RuntimeError("Set SECRET_KEY, or APP_ENV=development when running locally.")
+
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'your-secret-key-change-in-production')
+app.config['SECRET_KEY'] = SECRET_KEY
 CORS(app)
 
 MOOD_GENRE_MAP = {
@@ -363,6 +372,21 @@ def get_db():
         raise
 
 
+def wait_for_db():
+    """MySQL can take a while to accept connections when started alongside the API."""
+    deadline = time.monotonic() + int(os.getenv("DB_WAIT_SECONDS", "30"))
+    while True:
+        try:
+            mysql.connector.connect(**DB_CONFIG).close()
+            return
+        except mysql.connector.Error as e:
+            if time.monotonic() >= deadline:
+                logger.error("Database is not reachable: %s", e)
+                return
+            time.sleep(2)
+
+
+wait_for_db()
 ensure_movie_schema()
 ensure_auth_schema()
 ensure_decision_trace_schema()
@@ -377,11 +401,10 @@ def send_otp_email(to_email, code):
     smtp_from = os.getenv("SMTP_FROM", smtp_user or "no-reply@dinoco.local")
     use_tls = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
 
-    # Always log the OTP code for debugging
-    logger.warning("🔐 OTP CODE FOR %s: %s", to_email, code)
-
     if not smtp_host or not smtp_user or not smtp_pass:
-        logger.warning("SMTP not configured. OTP for %s: %s", to_email, code)
+        logger.warning("SMTP not configured, login code was not emailed")
+        if IS_DEV:
+            logger.warning("Development login code for %s: %s", to_email, code)
         return False
 
     msg = EmailMessage()
@@ -412,10 +435,10 @@ def send_password_reset_email(to_email, code):
     smtp_from = os.getenv("SMTP_FROM", smtp_user or "no-reply@dinoco.local")
     use_tls = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
 
-    logger.warning("🔐 PASSWORD RESET CODE FOR %s: %s", to_email, code)
-
     if not smtp_host or not smtp_user or not smtp_pass:
-        logger.warning("SMTP not configured. Password reset code for %s: %s", to_email, code)
+        logger.warning("SMTP not configured, reset code was not emailed")
+        if IS_DEV:
+            logger.warning("Development reset code for %s: %s", to_email, code)
         return False
 
     msg = EmailMessage()
@@ -548,9 +571,10 @@ def login():
                 "otp_required": True,
                 "email": user["email"],
             }
-            # Always return dev_otp in development
-            if os.getenv("FLASK_ENV") == "development" or dev_code:
-                payload["dev_otp"] = dev_code if dev_code else "Check console"
+            if dev_code and IS_DEV:
+                payload["dev_otp"] = dev_code
+            elif dev_code:
+                return jsonify({"message": "Could not send the login email. Please try again later."}), 503
             return jsonify(payload)
         return jsonify({"message": "Invalid credentials"}), 401
     except mysql.connector.Error:
@@ -626,8 +650,8 @@ def request_password_reset():
         if user:
             dev_code = issue_password_reset_otp(user["user_id"], user["email"])
             payload = {"message": "If that email exists, a reset code has been sent."}
-            if os.getenv("FLASK_ENV") == "development" or dev_code:
-                payload["dev_reset_code"] = dev_code if dev_code else "Check console"
+            if dev_code and IS_DEV:
+                payload["dev_reset_code"] = dev_code
             return jsonify(payload), 200
 
         return jsonify({"message": "If that email exists, a reset code has been sent."}), 200
@@ -787,27 +811,21 @@ def add_movie():
 @require_role('admin')
 def update_movie(id):
     data = request.json or {}
+    # Only change the fields that were sent, so a partial edit keeps the rest.
+    editable = ("title", "genre", "language", "release_year", "duration_minutes", "poster_url", "description")
+    fields = [field for field in editable if field in data]
+    if not fields:
+        return jsonify({"message": "No fields to update"}), 400
+    if "title" in fields and not str(data["title"] or "").strip():
+        return jsonify({"message": "title required"}), 400
     conn = None
     try:
         conn = get_db()
         cursor = conn.cursor()
+        assignments = ", ".join(f"{field}=%s" for field in fields)
         cursor.execute(
-            """
-            UPDATE movies
-            SET title=%s, genre=%s, language=%s, release_year=%s,
-                duration_minutes=%s, poster_url=%s, description=%s
-            WHERE movie_id=%s
-            """,
-            (
-                data.get("title"),
-                data.get("genre"),
-                data.get("language"),
-                data.get("release_year"),
-                data.get("duration_minutes"),
-                data.get("poster_url"),
-                data.get("description"),
-                id,
-            ),
+            f"UPDATE movies SET {assignments} WHERE movie_id=%s",
+            [data[field] for field in fields] + [id],
         )
         conn.commit()
         return jsonify({"message": "Movie updated successfully"})
@@ -899,6 +917,30 @@ def add_review():
         
     except mysql.connector.Error as e:
         logger.exception("Failed to add/update review: %s", str(e))
+        return jsonify({"message": "Internal server error"}), 500
+    finally:
+        if conn:
+            conn.close()
+
+
+@app.route("/api/reviews/movie/<int:movie_id>", methods=["DELETE"])
+@require_auth
+def delete_own_review(movie_id):
+    """Delete the signed-in user's review of a movie."""
+    conn = None
+    try:
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            "DELETE FROM reviews WHERE movie_id=%s AND user_id=%s",
+            (movie_id, request.user.get("user_id")),
+        )
+        conn.commit()
+        if cursor.rowcount == 0:
+            return jsonify({"message": "Review not found"}), 404
+        return jsonify({"message": "Review deleted successfully"})
+    except mysql.connector.Error:
+        logger.exception("Failed to delete review for movie_id=%s", movie_id)
         return jsonify({"message": "Internal server error"}), 500
     finally:
         if conn:
@@ -1382,12 +1424,12 @@ def get_trust_heatmap(movie_id):
         # Get all reviews for this movie
         cursor.execute(
             """
-            SELECT r.rating, r.user_id, u.username, COUNT(ur.review_id) as user_review_count
+            SELECT r.rating, r.user_id, u.name, COUNT(ur.review_id) as user_review_count
             FROM reviews r
             JOIN users u ON r.user_id = u.user_id
             LEFT JOIN reviews ur ON u.user_id = ur.user_id
             WHERE r.movie_id = %s
-            GROUP BY r.review_id, r.user_id
+            GROUP BY r.review_id, r.rating, r.user_id, u.name, r.review_date
             ORDER BY r.review_date DESC
             """,
             (movie_id,)
@@ -1465,7 +1507,10 @@ def record_decision_trace():
     import json as json_lib
     try:
         data = request.get_json()
-        user_id = data.get("user_id")
+        # Take the user from the token, never from the request body.
+        auth_header = request.headers.get("Authorization", "")
+        payload = verify_jwt_token(auth_header.partition(" ")[2]) if auth_header else None
+        user_id = payload.get("user_id") if payload else None
         movie_id = data.get("movie_id")
         trace_path = data.get("trace_path", [])  # List of steps
         decision_source = data.get("decision_source", "browse")  # search, filter, trending, recommendation, browse, direct
@@ -1652,7 +1697,14 @@ def explain_algorithm(movie_id):
         
         # Get movie details
         cursor.execute(
-            "SELECT title, genre, avg_rating, review_count FROM movies WHERE movie_id = %s",
+            """
+            SELECT m.title, m.genre, COALESCE(AVG(r.rating), 0) AS avg_rating,
+                   COUNT(r.review_id) AS review_count
+            FROM movies m
+            LEFT JOIN reviews r ON r.movie_id = m.movie_id
+            WHERE m.movie_id = %s
+            GROUP BY m.movie_id, m.title, m.genre
+            """,
             (movie_id,)
         )
         movie = cursor.fetchone()
@@ -1746,7 +1798,14 @@ def explain_algorithm(movie_id):
         
         # 3. POPULARITY METRICS
         cursor.execute(
-            "SELECT COUNT(*) as total FROM movies WHERE avg_rating <= %s",
+            """
+            SELECT COUNT(*) AS total FROM (
+                SELECT COALESCE(AVG(r.rating), 0) AS avg_rating
+                FROM movies m LEFT JOIN reviews r ON r.movie_id = m.movie_id
+                GROUP BY m.movie_id
+            ) AS ratings
+            WHERE avg_rating <= %s
+            """,
             (movie['avg_rating'],)
         )
         total_movies = cursor.fetchone()['total']
@@ -1818,26 +1877,6 @@ def explain_algorithm(movie_id):
     except Exception as e:
         logger.exception("Failed to explain algorithm for movie %s: %s", movie_id, e)
         return jsonify({"message": "Internal server error"}), 500
-
-
-@app.route("/api/proxy-image", methods=["GET"])
-def proxy_image():
-    """Proxy image requests to avoid CORS issues"""
-    import requests
-    url = request.args.get("url")
-    if not url:
-        return jsonify({"message": "Missing url parameter"}), 400
-    
-    try:
-        response = requests.get(url, timeout=5)
-        response.raise_for_status()
-        return response.content, 200, {
-            "Content-Type": response.headers.get("Content-Type", "image/jpeg"),
-            "Cache-Control": "max-age=86400"
-        }
-    except Exception as e:
-        logger.exception("Failed to proxy image from %s: %s", url, e)
-        return jsonify({"message": "Failed to fetch image"}), 500
 
 
 if __name__ == "__main__":

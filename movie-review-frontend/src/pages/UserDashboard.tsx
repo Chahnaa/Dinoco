@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
+import { API_URL } from '../api/api';
 import DecisionTraceVisualizer, { UserBehaviorAnalytics } from '../components/DecisionTraceVisualizer';
 
 interface UserDecisionData {
@@ -20,14 +21,14 @@ const UserDashboard: React.FC = () => {
   useEffect(() => {
     const fetchDecisionTraces = async () => {
       try {
-        const token = localStorage.getItem('authToken');
+        const token = localStorage.getItem('token');
         if (!token) {
           setError('Not authenticated');
           setLoading(false);
           return;
         }
 
-        const response = await fetch('http://127.0.0.1:5002/api/user/decision-traces?limit=50', {
+        const response = await fetch(`${API_URL}/user/decision-traces?limit=50`, {
           headers: { 'Authorization': `Bearer ${token}` },
         });
 

@@ -1,6 +1,6 @@
 import axios from "axios";
 
-const API_URL = process.env.REACT_APP_API_URL || "http://127.0.0.1:5002/api";
+export const API_URL = process.env.REACT_APP_API_URL || "http://127.0.0.1:5002/api";
 
 // Create axios instance with auth headers
 const apiClient = axios.create({
@@ -20,7 +20,10 @@ apiClient.interceptors.request.use((config) => {
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    // A 401 while signing in means "wrong details", so let the form show the message
+    const url: string = error.config?.url || "";
+    const isSigningIn = url.startsWith("/login") || url.startsWith("/password-reset");
+    if (error.response?.status === 401 && !isSigningIn) {
       localStorage.removeItem("user");
       localStorage.removeItem("token");
       window.location.href = "/login";
@@ -49,6 +52,8 @@ export const getMovieReviewStats = (movie_id: number) => apiClient.get(`/reviews
 export const getUserReviewForMovie = (movie_id: number, user_id: number) => apiClient.get(`/reviews/movie/${movie_id}/user/${user_id}`);
 export const getUserReviews = () => apiClient.get(`/reviews/user`);
 export const addReview = (review: any) => apiClient.post(`/reviews`, review);
+
+export const deleteReview = (movie_id: number) => apiClient.delete(`/reviews/movie/${movie_id}`);
 
 export const getStats = () => apiClient.get(`/stats`);
 export const getAdminAnalytics = () => apiClient.get(`/admin/analytics`);

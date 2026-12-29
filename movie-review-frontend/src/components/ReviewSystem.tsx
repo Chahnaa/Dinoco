@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { addReview, getMovieReviewStats, getReviews, getUserReviewForMovie } from "../api/api";
+import { addReview, deleteReview, getMovieReviewStats, getReviews, getUserReviewForMovie } from "../api/api";
 
 interface Review {
   review_id: number;
@@ -169,8 +169,7 @@ const ReviewSystem: React.FC<ReviewSystemProps> = ({ movieId, onReviewSubmitted 
         return;
       }
 
-      // Note: Implement DELETE /api/reviews/{review_id} endpoint in backend
-      // For now, we'll clear the local state
+      await deleteReview(movieId);
       setUserReview(null);
       setRating(0);
       setComment("");
@@ -178,6 +177,9 @@ const ReviewSystem: React.FC<ReviewSystemProps> = ({ movieId, onReviewSubmitted 
 
       // Refresh reviews
       await fetchReviews();
+      if (onReviewSubmitted) {
+        onReviewSubmitted();
+      }
 
       setTimeout(() => setSuccess(""), 3000);
     } catch (err) {
@@ -191,6 +193,8 @@ const ReviewSystem: React.FC<ReviewSystemProps> = ({ movieId, onReviewSubmitted 
   useEffect(() => {
     fetchReviews();
     fetchUserReview();
+    // Both functions only depend on movieId
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [movieId]);
 
   // Rating distribution

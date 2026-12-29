@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import axios from 'axios'
+import { API_URL } from '../api/api'
 
 type Movie = {
   movie_id: number
@@ -18,7 +19,7 @@ export default function MoviesList() {
     let mounted = true
     setLoading(true)
     axios
-      .get<Movie[]>('http://127.0.0.1:5002/api/movies')
+      .get<Movie[]>(`${API_URL}/movies`)
       .then((res) => {
         if (mounted) setMovies(res.data)
       })

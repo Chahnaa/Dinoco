@@ -106,6 +106,7 @@ const Header: React.FC = () => {
                 type="button"
                 onClick={() => {
                   localStorage.removeItem("user");
+                  localStorage.removeItem("token");
                   window.location.href = "/";
                 }}
                 className="block w-full rounded-lg px-3 py-2 text-left transition hover:bg-slate-950/70 hover:text-white"
