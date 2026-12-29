@@ -14,6 +14,7 @@ import time
 from email.message import EmailMessage
 from functools import wraps
 import jwt
+from email_validator import EmailNotValidError, caching_resolver, validate_email
 
 load_dotenv()
 
@@ -61,6 +62,23 @@ EMAIL_PATTERN = re.compile(
 
 def is_valid_email(email):
     return bool(email and EMAIL_PATTERN.fullmatch(str(email).strip()))
+
+
+EMAIL_DNS = caching_resolver(timeout=5)
+
+
+def can_receive_email(email):
+    """Look up the domain in DNS: it must exist and accept email.
+
+    If DNS itself is unreachable the address is allowed, so an outage does not
+    block sign-ups. The login code still proves who owns the mailbox.
+    """
+    try:
+        validate_email(email, check_deliverability=True, dns_resolver=EMAIL_DNS)
+        return True
+    except EmailNotValidError as e:
+        logger.info("Rejected sign-up email: %s", e)
+        return False
 
 
 def create_jwt_token(user_id, email, role):
@@ -518,13 +536,19 @@ def home():
 @app.route("/api/register", methods=["POST"])
 def register():
     data = request.json or {}
-    name = data.get("name")
-    email = data.get("email")
-    password = data.get("password")
+    name = str(data.get("name") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    password = str(data.get("password") or "")
     if not name or not email or not password:
         return jsonify({"message": "name, email and password required"}), 400
+    if len(name) > 50 or len(email) > 50:
+        return jsonify({"message": "Name and email must be 50 characters or fewer"}), 400
+    if len(password) < 6:
+        return jsonify({"message": "Password must be at least 6 characters"}), 400
     if not is_valid_email(email):
         return jsonify({"message": "Enter a valid email address"}), 400
+    if not can_receive_email(email):
+        return jsonify({"message": "This email domain does not exist or cannot receive email. Check the part after @."}), 400
 
     hashed = generate_password_hash(password)
     conn = None

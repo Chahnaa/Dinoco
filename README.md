@@ -37,6 +37,8 @@ npm start
 
 No email server is needed locally: login codes appear on the sign-in page.
 
+Sign-up looks up the email's domain, so use a real one such as `gmail.com`. An address with a made-up domain is refused.
+
 ### Create an admin account
 
 With the backend running, choose your own email and password:

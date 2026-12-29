@@ -3,7 +3,9 @@ add_movies.sql (see the README). Every test creates its own throwaway user."""
 import os
 import sys
 import uuid
+from types import SimpleNamespace
 
+import dns.resolver
 import pytest
 
 os.environ.setdefault("DB_HOST", "127.0.0.1")
@@ -18,6 +20,25 @@ PASSWORD = "test-pass-123"
 @pytest.fixture
 def client():
     return backend.app.test_client()
+
+
+class FakeDNS:
+    """Stands in for real DNS, so the tests give the same result anywhere."""
+
+    def resolve(self, domain, record):
+        domain = str(domain).rstrip(".")
+        if domain == "dns-down.com":
+            raise dns.resolver.NoNameservers()
+        if domain == "no-mail.com" and record == "MX":
+            return [SimpleNamespace(preference=0, exchange=".")]  # "we do not accept email"
+        if domain == "example.com" and record == "MX":
+            return [SimpleNamespace(preference=10, exchange="mail.example.com.")]
+        raise dns.resolver.NXDOMAIN()
+
+
+@pytest.fixture(autouse=True)
+def fake_dns(monkeypatch):
+    monkeypatch.setattr(backend, "EMAIL_DNS", FakeDNS())
 
 
 def sign_up(client, role="user"):
@@ -49,6 +70,27 @@ def test_register_login_and_wrong_password(client):
     email, headers = sign_up(client)
     assert client.get("/api/reviews/user", headers=headers).status_code == 200
     assert client.post("/api/login", json={"email": email, "password": "nope"}).status_code == 401
+
+
+@pytest.mark.parametrize("domain,status", [
+    ("this-domain-does-not-exist.com", 400),
+    ("no-mail.com", 400),
+    ("example.com", 201),
+    ("dns-down.com", 201),
+])
+def test_sign_up_checks_the_email_domain(client, domain, status):
+    body = {"name": "Tester", "email": f"{uuid.uuid4().hex[:12]}@{domain}", "password": PASSWORD}
+    res = client.post("/api/register", json=body)
+    assert res.status_code == status, res.json
+    if status == 400:
+        assert "domain" in res.json["message"]
+
+
+def test_sign_up_rejects_short_passwords_and_long_emails(client):
+    body = {"name": "Tester", "email": "short@example.com", "password": "123"}
+    assert client.post("/api/register", json=body).status_code == 400
+    body = {"name": "Tester", "email": "a" * 60 + "@example.com", "password": PASSWORD}
+    assert client.post("/api/register", json=body).status_code == 400
 
 
 def test_password_reset(client):
